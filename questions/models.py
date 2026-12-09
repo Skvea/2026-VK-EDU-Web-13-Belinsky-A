@@ -1,5 +1,7 @@
 from django.contrib.auth.models import User
 from django.db import models
+from django.db.models import OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 
 
@@ -34,14 +36,24 @@ class QuestionManager(models.Manager):
     def get_queryset(self):
         return super().get_queryset().select_related('author', 'author__profile')
 
-    def new(self):
-        return self.get_queryset().prefetch_related('tags').order_by('-created_at')
+    def with_user_vote(self, user=None):
+        qs = self.get_queryset()
+        if user and user.is_authenticated:
+            vote_subquery = QuestionLike.objects.filter(
+                question=OuterRef('pk'),
+                user=user,
+            ).values('value')[:1]
+            qs = qs.annotate(user_vote=Coalesce(Subquery(vote_subquery), 0))
+        return qs
 
-    def best(self):
-        return self.get_queryset().prefetch_related('tags').order_by('-rating', '-created_at')
+    def new(self, user=None):
+        return self.with_user_vote(user).prefetch_related('tags').order_by('-created_at')
 
-    def by_tag(self, tag_name):
-        return self.get_queryset().filter(tags__name=tag_name).prefetch_related('tags').order_by('-created_at')
+    def best(self, user=None):
+        return self.with_user_vote(user).prefetch_related('tags').order_by('-rating', '-created_at')
+
+    def by_tag(self, tag_name, user=None):
+        return self.with_user_vote(user).filter(tags__name=tag_name).prefetch_related('tags').order_by('-created_at')
 
 
 class Question(models.Model):
@@ -115,10 +127,17 @@ class Question(models.Model):
 
 
 class AnswerManager(models.Manager):
-    def for_question(self, question_id):
-        return self.get_queryset().filter(
+    def for_question(self, question_id, user=None):
+        qs = self.get_queryset().filter(
             question_id=question_id,
         ).select_related('author', 'author__profile').order_by('-is_correct', '-rating', 'created_at')
+        if user and user.is_authenticated:
+            vote_subquery = AnswerLike.objects.filter(
+                answer=OuterRef('pk'),
+                user=user,
+            ).values('value')[:1]
+            qs = qs.annotate(user_vote=Coalesce(Subquery(vote_subquery), 0))
+        return qs
 
 
 class Answer(models.Model):
@@ -181,6 +200,7 @@ class Answer(models.Model):
 class QuestionLike(models.Model):
     LIKE_CHOICES = (
         (1, 'Лайк'),
+        (0, 'Нет оценки'),
         (-1, 'Дизлайк'),
     )
 
@@ -222,6 +242,7 @@ class QuestionLike(models.Model):
 class AnswerLike(models.Model):
     LIKE_CHOICES = (
         (1, 'Лайк'),
+        (0, 'Нет оценки'),
         (-1, 'Дизлайк'),
     )
 

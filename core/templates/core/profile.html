@@ -8,8 +8,10 @@
         <h2>Settings: {{ request.user.profile.display_name }}</h2>
         <form class="form" action="{% url 'profile' %}" method="post" enctype="multipart/form-data">
             {% csrf_token %}
-            {% if saved %}
-                <div class="form-alert form-alert-success" role="status" style="border-color: #2e7d32; color: #2e7d32; background-color: var(--peach);">Settings saved successfully!</div>
+            {% if messages %}
+                {% for message in messages %}
+                    <div class="form-alert form-alert-success" role="status">{{ message }}</div>
+                {% endfor %}
             {% elif form.errors %}
                 <div class="form-alert" role="alert">Settings were not saved. Please fix the errors below.</div>
             {% endif %}

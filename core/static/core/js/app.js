@@ -13,10 +13,30 @@ function getCookie(name) {
     return cookieValue;
 }
 
+function handleApiResponse(response, defaultErrorMessage) {
+    return response.text().then(function (text) {
+        let data = null;
+        if (text) {
+            try {
+                data = JSON.parse(text);
+            } catch (e) {
+                data = null;
+            }
+        }
+        if (!response.ok) {
+            const message = (data && data.message)
+                ? data.message
+                : (defaultErrorMessage + ' (HTTP ' + response.status + ')');
+            alert(message);
+            return null;
+        }
+        return data;
+    });
+}
+
 document.addEventListener('DOMContentLoaded', function () {
     const csrftoken = getCookie('csrftoken');
 
-    // Handle vote buttons (questions and answers)
     document.querySelectorAll('.js-vote-btn').forEach(function (button) {
         button.addEventListener('click', function (e) {
             e.preventDefault();
@@ -43,12 +63,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     window.location.href = '/login/?next=' + encodeURIComponent(window.location.pathname);
                     return null;
                 }
-                if (!response.ok) {
-                    return response.json().then(function (err) {
-                        alert(err.message || 'Error recording vote.');
-                    });
-                }
-                return response.json();
+                return handleApiResponse(response, 'Error recording vote.');
             })
             .then(function (data) {
                 if (!data || !data.success) return;
@@ -70,14 +85,13 @@ document.addEventListener('DOMContentLoaded', function () {
                 });
             })
             .catch(function (error) {
-                console.error('Vote request failed:', error);
+                alert('Network error while recording vote.');
             });
         });
     });
 
-    // Handle marking correct answer
     document.querySelectorAll('.js-correct-checkbox').forEach(function (checkbox) {
-        checkbox.addEventListener('change', function (e) {
+        checkbox.addEventListener('change', function () {
             const answerId = this.dataset.answerId;
             const self = this;
 
@@ -99,30 +113,22 @@ document.addEventListener('DOMContentLoaded', function () {
                     window.location.href = '/login/?next=' + encodeURIComponent(window.location.pathname);
                     return null;
                 }
-                if (response.status === 403) {
-                    alert('Only the author of the question can choose the correct answer.');
-                    self.checked = !self.checked;
-                    return null;
-                }
                 if (!response.ok) {
                     self.checked = !self.checked;
-                    alert('Failed to update correct answer status.');
-                    return null;
                 }
-                return response.json();
+                return handleApiResponse(response, 'Failed to update correct answer status.');
             })
             .then(function (data) {
                 if (!data || !data.success) return;
                 self.checked = data.is_correct;
             })
             .catch(function (error) {
-                console.error('Mark correct request failed:', error);
                 self.checked = !self.checked;
+                alert('Network error while updating correct answer status.');
             });
         });
     });
 
-    // Smooth scroll to anchor if present (e.g. #answer-123)
     if (window.location.hash) {
         try {
             const target = document.querySelector(window.location.hash);
@@ -132,7 +138,6 @@ document.addEventListener('DOMContentLoaded', function () {
                 }, 100);
             }
         } catch (e) {
-            // ignore invalid hash selector
         }
     }
 });

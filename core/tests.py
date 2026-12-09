@@ -169,8 +169,8 @@ class AuthViewTests(TestCase):
             'login': 'testuser_updated',
             'email': 'updated@example.com',
             'nickname': 'Updated Tester',
-        })
-        self.assertEqual(response.status_code, 200)
+        }, follow=True)
+        self.assertRedirects(response, reverse('profile'))
         self.assertContains(response, 'Settings saved successfully!')
         self.user.refresh_from_db()
         self.assertEqual(self.user.username, 'testuser_updated')
@@ -186,7 +186,7 @@ class AuthViewTests(TestCase):
             'nickname': self.user.profile.nickname,
             'avatar': img,
         })
-        self.assertEqual(response.status_code, 200)
+        self.assertRedirects(response, reverse('profile'))
         self.user.profile.refresh_from_db()
         self.assertTrue(bool(self.user.profile.avatar))
         # ensure upload path is unguessable (hex uuid)

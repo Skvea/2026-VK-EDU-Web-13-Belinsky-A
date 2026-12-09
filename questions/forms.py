@@ -2,8 +2,11 @@ import re
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from .models import Answer, Question, Tag
+
+TAG_NAME_RE = re.compile(r'^[a-z0-9а-яё._+-]+$')
 
 
 class QuestionForm(forms.ModelForm):
@@ -65,6 +68,10 @@ class QuestionForm(forms.ModelForm):
         for tag_name in unique_tags:
             if len(tag_name) > 50:
                 raise ValidationError(f'Tag "{tag_name}" is too long (maximum 50 characters).')
+            if not TAG_NAME_RE.match(tag_name):
+                raise ValidationError(
+                    f'Tag "{tag_name}" contains invalid characters. Allowed: letters, digits, ., _, +, -.'
+                )
 
         return unique_tags
 
@@ -73,10 +80,11 @@ class QuestionForm(forms.ModelForm):
         if author:
             question.author = author
         if commit:
-            question.save()
-            tag_names = self.cleaned_data.get('tags', [])
-            tag_objs = [Tag.objects.get_or_create(name=name)[0] for name in tag_names]
-            question.tags.set(tag_objs)
+            with transaction.atomic():
+                question.save()
+                tag_names = self.cleaned_data.get('tags', [])
+                tag_objs = [Tag.objects.get_or_create(name=name)[0] for name in tag_names]
+                question.tags.set(tag_objs)
         return question
 
 
@@ -123,3 +131,7 @@ class VoteForm(forms.Form):
         if val not in (-1, 1):
             raise ValidationError('Vote value must be 1 or -1.')
         return val
+
+
+class MarkCorrectForm(forms.Form):
+    answer_id = forms.IntegerField(min_value=1)

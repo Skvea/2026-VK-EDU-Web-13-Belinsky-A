@@ -6,12 +6,13 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from .models import Profile
 
 ALLOWED_AVATAR_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp')
-MAX_AVATAR_SIZE = 2 * 1024 * 1024  # 2MB
+MAX_AVATAR_SIZE = 2 * 1024 * 1024
 
 
 def validate_avatar_file(avatar_file):
@@ -80,122 +81,7 @@ class LoginForm(forms.Form):
         return cleaned_data
 
 
-class SignupForm(forms.Form):
-    login = forms.CharField(
-        max_length=30,
-        required=True,
-        widget=forms.TextInput(attrs={
-            'class': 'form-control',
-            'id': 'login',
-            'autocomplete': 'username',
-        }),
-    )
-    email = forms.EmailField(
-        max_length=254,
-        required=True,
-        widget=forms.EmailInput(attrs={
-            'class': 'form-control',
-            'id': 'email',
-            'autocomplete': 'email',
-        }),
-    )
-    nickname = forms.CharField(
-        max_length=30,
-        required=True,
-        widget=forms.TextInput(attrs={
-            'class': 'form-control',
-            'id': 'nickname',
-        }),
-    )
-    password = forms.CharField(
-        min_length=8,
-        max_length=128,
-        required=True,
-        widget=forms.PasswordInput(attrs={
-            'class': 'form-control',
-            'id': 'password',
-            'autocomplete': 'new-password',
-        }),
-    )
-    password2 = forms.CharField(
-        min_length=8,
-        max_length=128,
-        required=True,
-        widget=forms.PasswordInput(attrs={
-            'class': 'form-control',
-            'id': 'password2',
-            'autocomplete': 'new-password',
-        }),
-    )
-    avatar = forms.ImageField(
-        required=False,
-        widget=forms.FileInput(attrs={
-            'class': 'form-control',
-            'id': 'avatar',
-            'accept': 'image/png, image/jpeg, image/webp',
-        }),
-    )
-
-    def clean_login(self):
-        username = self.cleaned_data.get('login', '').strip()
-        if not re.match(r'^[a-zA-Z0-9_]+$', username):
-            raise ValidationError('Login can only contain Latin letters, digits, and underscores.')
-        if User.objects.filter(username=username).exists():
-            raise ValidationError('This login is already taken.')
-        return username
-
-    def clean_email(self):
-        email = self.cleaned_data.get('email', '').strip().lower()
-        if User.objects.filter(email=email).exists():
-            raise ValidationError('Sorry, this email address is already registered!')
-        return email
-
-    def clean_nickname(self):
-        return self.cleaned_data.get('nickname', '').strip()
-
-    def clean_avatar(self):
-        avatar = self.cleaned_data.get('avatar')
-        if avatar:
-            validate_avatar_file(avatar)
-        return avatar
-
-    def clean(self):
-        cleaned_data = super().clean()
-        p1 = cleaned_data.get('password')
-        p2 = cleaned_data.get('password2')
-        username = cleaned_data.get('login')
-        email = cleaned_data.get('email')
-
-        if p1 and p2 and p1 != p2:
-            self.add_error('password2', 'Passwords do not match.')
-
-        if p1:
-            dummy_user = User(username=username, email=email)
-            try:
-                validate_password(p1, user=dummy_user)
-            except ValidationError as error:
-                self.add_error('password', error)
-
-        return cleaned_data
-
-    def save(self):
-        username = self.cleaned_data['login']
-        email = self.cleaned_data['email']
-        password = self.cleaned_data['password']
-        nickname = self.cleaned_data['nickname']
-        avatar = self.cleaned_data.get('avatar')
-
-        user = User.objects.create_user(username=username, email=email, password=password)
-        profile, _ = Profile.objects.get_or_create(user=user)
-        profile.nickname = nickname
-        if avatar:
-            profile.avatar = avatar
-        profile.save()
-
-        return user
-
-
-class ProfileEditForm(forms.Form):
+class BaseUserProfileForm(forms.Form):
     login = forms.CharField(
         max_length=30,
         required=True,
@@ -246,13 +132,19 @@ class ProfileEditForm(forms.Form):
         username = self.cleaned_data.get('login', '').strip()
         if not re.match(r'^[a-zA-Z0-9_]+$', username):
             raise ValidationError('Login can only contain Latin letters, digits, and underscores.')
-        if self.user and User.objects.filter(username=username).exclude(pk=self.user.pk).exists():
+        qs = User.objects.filter(username=username)
+        if self.user:
+            qs = qs.exclude(pk=self.user.pk)
+        if qs.exists():
             raise ValidationError('This login is already taken.')
         return username
 
     def clean_email(self):
         email = self.cleaned_data.get('email', '').strip().lower()
-        if self.user and User.objects.filter(email=email).exclude(pk=self.user.pk).exists():
+        qs = User.objects.filter(email=email)
+        if self.user:
+            qs = qs.exclude(pk=self.user.pk)
+        if qs.exists():
             raise ValidationError('Sorry, this email address is already registered!')
         return email
 
@@ -265,15 +157,73 @@ class ProfileEditForm(forms.Form):
             validate_avatar_file(avatar)
         return avatar
 
-    def save(self):
-        self.user.username = self.cleaned_data['login']
-        self.user.email = self.cleaned_data['email']
-        self.user.save()
-
-        profile, _ = Profile.objects.get_or_create(user=self.user)
+    def _save_profile(self, user):
+        profile, _ = Profile.objects.get_or_create(user=user)
         profile.nickname = self.cleaned_data['nickname']
-        if self.cleaned_data.get('avatar'):
-            profile.avatar = self.cleaned_data['avatar']
+        avatar = self.cleaned_data.get('avatar')
+        if avatar:
+            profile.avatar = avatar
         profile.save()
+        return profile
 
+
+class SignupForm(BaseUserProfileForm):
+    password = forms.CharField(
+        min_length=8,
+        max_length=128,
+        required=True,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control',
+            'id': 'password',
+            'autocomplete': 'new-password',
+        }),
+    )
+    password2 = forms.CharField(
+        min_length=8,
+        max_length=128,
+        required=True,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control',
+            'id': 'password2',
+            'autocomplete': 'new-password',
+        }),
+    )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        p1 = cleaned_data.get('password')
+        p2 = cleaned_data.get('password2')
+        username = cleaned_data.get('login')
+        email = cleaned_data.get('email')
+
+        if p1 and p2 and p1 != p2:
+            self.add_error('password2', 'Passwords do not match.')
+
+        if p1:
+            dummy_user = User(username=username, email=email)
+            try:
+                validate_password(p1, user=dummy_user)
+            except ValidationError as error:
+                self.add_error('password', error)
+
+        return cleaned_data
+
+    def save(self):
+        with transaction.atomic():
+            user = User.objects.create_user(
+                username=self.cleaned_data['login'],
+                email=self.cleaned_data['email'],
+                password=self.cleaned_data['password'],
+            )
+            self._save_profile(user)
+        return user
+
+
+class ProfileEditForm(BaseUserProfileForm):
+    def save(self):
+        with transaction.atomic():
+            self.user.username = self.cleaned_data['login']
+            self.user.email = self.cleaned_data['email']
+            self.user.save(update_fields=['username', 'email'])
+            self._save_profile(self.user)
         return self.user

@@ -1,5 +1,6 @@
 from urllib.parse import urlparse
 
+from django.contrib import messages
 from django.contrib.auth import login as auth_login, logout as auth_logout
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
@@ -55,17 +56,19 @@ def signup_view(request):
     return render(request, 'core/signup.html', {'form': form})
 
 
-@login_required(login_url='login')
+@login_required
 def profile_view(request):
     if request.method == 'POST':
         form = ProfileEditForm(request.POST, request.FILES, user=request.user)
         if form.is_valid():
             form.save()
-            return render(request, 'core/profile.html', {'form': form, 'saved': True})
+            messages.success(request, 'Settings saved successfully!')
+            return redirect('profile')
     else:
         form = ProfileEditForm(user=request.user)
 
     return render(request, 'core/profile.html', {'form': form})
+
 
 login = login_view
 logout = logout_view

@@ -167,6 +167,17 @@ class AskAndAnswerFormTests(TestCase):
         self.assertContains(response, 'You can add no more than 5 tags.')
         self.assertFalse(Question.objects.filter(title='Test title').exists())
 
+    def test_ask_post_invalid_tag_characters(self):
+        self.client.force_login(self.author)
+        response = self.client.post(reverse('ask'), {
+            'title': 'C++ question',
+            'text': 'Some text body',
+            'tags': 'c/c++, python',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'contains invalid characters')
+        self.assertFalse(Question.objects.filter(title='C++ question').exists())
+
     def test_post_answer_unauthorized_redirects_to_login(self):
         response = self.client.post(
             reverse('question', kwargs={'question_id': self.question.id}),
@@ -223,12 +234,31 @@ class AjaxInteractionTests(TestCase):
         self.assertEqual(data['rating'], 1)
         self.assertEqual(data['user_vote'], 1)
 
-        # 2. Clicking same vote cancels it
+        # 2. Clicking same vote sets value to 0 (keeps row instead of deleting)
         response2 = self.client.post(reverse('vote_question'), {'object_id': self.question.id, 'value': 1})
         self.assertEqual(response2.status_code, 200)
         data2 = response2.json()
         self.assertEqual(data2['rating'], 0)
         self.assertEqual(data2['user_vote'], 0)
+        self.assertEqual(QuestionLike.objects.get(user=self.voter, question=self.question).value, 0)
+
+    def test_vote_button_state_rendered_on_server(self):
+        # Anonymous user sees disabled buttons
+        anon_resp = self.client.get(reverse('index'))
+        self.assertContains(anon_resp, 'disabled title="Log in to vote"')
+
+        # Authenticated user votes and sees active state on reload
+        self.client.force_login(self.voter)
+        self.client.post(reverse('vote_question'), {'object_id': self.question.id, 'value': 1})
+        auth_resp = self.client.get(reverse('index'))
+        self.assertContains(auth_resp, 'js-vote-btn active')
+        self.assertContains(auth_resp, 'aria-pressed="true"')
+
+    def test_mark_correct_invalid_answer_id_returns_400(self):
+        self.client.force_login(self.author)
+        response = self.client.post(reverse('mark_correct'), {'answer_id': 'abc'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json().get('error'), 'invalid_data')
 
     def test_vote_answer_authorized(self):
         self.client.force_login(self.author)
