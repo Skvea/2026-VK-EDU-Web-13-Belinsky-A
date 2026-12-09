@@ -1,5 +1,7 @@
 from django.contrib.auth.models import User
 from django.db import models
+from django.db.models import OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 
 
@@ -56,15 +58,26 @@ class QuestionManager(models.Manager):
     def get_queryset(self):
         return super().get_queryset().select_related('author', 'author__profile')
 
-    def new(self):
-        return self.get_queryset().filter(is_active=True).prefetch_related('tags').order_by('-created_at')
+    def with_user_vote(self, user=None):
+        qs = self.get_queryset().filter(is_active=True)
+        if user and user.is_authenticated:
+            vote_subquery = QuestionLike.objects.filter(
+                question=OuterRef('pk'),
+                user=user,
+                is_active=True,
+            ).values('value')[:1]
+            qs = qs.annotate(user_vote=Coalesce(Subquery(vote_subquery), 0))
+        return qs
 
-    def best(self):
-        return self.get_queryset().filter(is_active=True).prefetch_related('tags').order_by('-rating', '-created_at')
+    def new(self, user=None):
+        return self.with_user_vote(user).prefetch_related('tags').order_by('-created_at')
 
-    def by_tag(self, tag):
+    def best(self, user=None):
+        return self.with_user_vote(user).prefetch_related('tags').order_by('-rating', '-created_at')
+
+    def by_tag(self, tag, user=None):
         lookup = {'tags__name': tag} if isinstance(tag, str) else {'tags': tag}
-        return self.get_queryset().filter(is_active=True, **lookup).prefetch_related('tags').order_by('-created_at')
+        return self.with_user_vote(user).filter(**lookup).prefetch_related('tags').order_by('-created_at')
 
 
 class Question(BaseModel):
@@ -130,11 +143,18 @@ class Question(BaseModel):
 
 
 class AnswerManager(models.Manager):
-    def for_question(self, question_id):
-        return self.get_queryset().filter(
+    def for_question(self, question_id, user=None):
+        qs = self.get_queryset().filter(
             question_id=question_id,
             is_active=True,
         ).select_related('author', 'author__profile').order_by('-is_correct', '-rating', 'created_at')
+        if user and user.is_authenticated:
+            vote_subquery = AnswerLike.objects.filter(
+                answer=OuterRef('pk'),
+                user=user,
+            ).values('value')[:1]
+            qs = qs.annotate(user_vote=Coalesce(Subquery(vote_subquery), 0))
+        return qs
 
 
 class Answer(BaseModel):

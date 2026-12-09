@@ -9,10 +9,8 @@
             <input type="search" name="q" placeholder="Input text here" aria-label="Search" maxlength="100">
             <button type="submit">Search</button>
         </form>
-        {% if request.user.is_authenticated %}
-            {% if request.resolver_match.url_name != 'ask' %}
-                <a class="ask-btn" href="{% url 'ask' %}">Ask</a>
-            {% endif %}
+        {% if request.user.is_authenticated and request.resolver_match.url_name != 'ask' %}
+            <a class="ask-btn" href="{% url 'ask' %}">Ask</a>
         {% endif %}
     </div>
 
