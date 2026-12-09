@@ -32,13 +32,22 @@
 
         <hr class="divider">
 
-        <h2>Answers ({{ question.answers_count }})</h2>
+        <h2 id="answers-heading">Answers (<span id="answers-count">{{ question.answers_count }}</span>)</h2>
 
-        {% for answer in page %}
-            {% include 'questions/includes/answer.html' %}
-        {% empty %}
-            <p class="empty-state">No answers yet for this question.</p>
-        {% endfor %}
+        <div id="answers-list"
+             class="answers-list"
+             data-question-id="{{ question.id }}"
+             data-current-page="{{ page.number }}"
+             data-is-authenticated="{{ request.user.is_authenticated|yesno:'true,false' }}"
+             data-is-author="{% if request.user == question.author %}true{% else %}false{% endif %}"
+             data-centrifugo-url="{{ centrifugo_ws_url }}"
+             data-centrifugo-token="{{ centrifugo_token }}">
+            {% for answer in page %}
+                {% include 'questions/includes/answer.html' %}
+            {% empty %}
+                <p id="answers-empty-state" class="empty-state">No answers yet for this question.</p>
+            {% endfor %}
+        </div>
 
         {% include 'core/includes/pagination.html' %}
 
@@ -67,4 +76,8 @@
             </div>
         </form>
     </div>
+{% endblock %}
+
+{% block extra_js %}
+    <script src="{% static 'core/js/centrifuge.js' %}"></script>
 {% endblock %}

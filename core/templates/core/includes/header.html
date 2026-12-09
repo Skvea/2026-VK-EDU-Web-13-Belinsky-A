@@ -6,7 +6,10 @@
     </div>
     <div class="header-search">
         <form class="header-search-form" role="search" action="{% url 'index' %}" method="get">
-            <input type="search" name="q" placeholder="Input text here" aria-label="Search" maxlength="100">
+            <div class="search-input-wrapper">
+                <input type="search" id="search-input" name="q" placeholder="Input text here" aria-label="Search" maxlength="100" value="{{ search_query|default:'' }}" autocomplete="off">
+                <div id="search-suggestions" class="search-suggestions" hidden></div>
+            </div>
             <button type="submit">Search</button>
         </form>
         {% if request.user.is_authenticated and request.resolver_match.url_name != 'ask' %}

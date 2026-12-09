@@ -1,21 +1,25 @@
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from django.views.generic import FormView
 
 from core.utils import paginate
 from .forms import AnswerForm, MarkCorrectForm, QuestionForm, VoteForm
 from .models import Answer, AnswerLike, Question, QuestionLike, Tag
+from .services import generate_centrifugo_token
+from .tasks import publish_new_answer_to_centrifugo, send_new_answer_email
 
 
 @ensure_csrf_cookie
 def index(request):
-    questions = Question.objects.new(request.user)
+    query = request.GET.get('q', '').strip()
+    questions = Question.objects.search(query, request.user) if query else Question.objects.new(request.user)
     page = paginate(questions, request, per_page=10)
-    return render(request, 'questions/index.html', {'page': page})
+    return render(request, 'questions/index.html', {'page': page, 'search_query': query})
 
 
 @ensure_csrf_cookie
@@ -50,6 +54,23 @@ class AnswerCreateView(LoginRequiredMixin, FormView):
 
     def form_valid(self, form):
         self.answer = form.save(question=self.question_obj, author=self.request.user)
+        self.question_obj.refresh_from_db(fields=['answers_count'])
+        answer_data = {
+            'id': self.answer.id,
+            'text': self.answer.text,
+            'author_username': self.answer.author.username,
+            'avatar_url': self.answer.author.profile.get_avatar_url(),
+            'rating': self.answer.rating,
+            'is_correct': self.answer.is_correct,
+            'created_at': self.answer.created_at.strftime('%Y-%m-%d %H:%M'),
+            'created_at_iso': self.answer.created_at.isoformat(),
+            'answers_count': self.question_obj.answers_count,
+        }
+        try:
+            publish_new_answer_to_centrifugo.delay(self.question_obj.id, answer_data)
+            send_new_answer_email.delay(self.question_obj.id, self.answer.id)
+        except Exception:
+            pass
         return super().form_valid(form)
 
     def get_success_url(self):
@@ -65,6 +86,8 @@ class AnswerCreateView(LoginRequiredMixin, FormView):
         context.update({
             'question': self.question_obj,
             'page': paginate(answers, self.request, per_page=5),
+            'centrifugo_ws_url': settings.CENTRIFUGO_WS_URL,
+            'centrifugo_token': generate_centrifugo_token(self.request.user),
         })
         return context
 
@@ -81,6 +104,8 @@ def question(request, question_id):
         'question': question_obj,
         'page': page,
         'form': AnswerForm(),
+        'centrifugo_ws_url': settings.CENTRIFUGO_WS_URL,
+        'centrifugo_token': generate_centrifugo_token(request.user),
     })
 
 
@@ -155,3 +180,23 @@ def mark_correct(request):
     answer_obj.save(update_fields=['is_correct'])
 
     return JsonResponse({'success': True, 'is_correct': answer_obj.is_correct})
+
+
+@require_GET
+def search_suggestions(request):
+    query = request.GET.get('q', '').strip()
+    if len(query) < 2:
+        return JsonResponse({'results': []})
+
+    questions = Question.objects.search(query)[:8]
+    results = [
+        {
+            'id': q.id,
+            'title': q.title,
+            'url': q.get_absolute_url(),
+            'answers_count': q.answers_count,
+            'rating': q.rating,
+        }
+        for q in questions
+    ]
+    return JsonResponse({'results': results})
