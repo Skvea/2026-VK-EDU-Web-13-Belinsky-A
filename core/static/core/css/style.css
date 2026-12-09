@@ -735,3 +735,67 @@ textarea.form-control{
 .tag-name {
     color: var(--red);
 }
+
+.answers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+}
+
+.search-input-wrapper {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.search-suggestions {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    right: 0;
+    background: var(--peach);
+    border: 3px solid var(--dark);
+    box-shadow: 8px 6px 0 var(--red);
+    z-index: 1000;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.search-suggestion-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    color: var(--dark);
+    text-decoration: none;
+    border-bottom: 2px dashed var(--coral);
+    font-size: 14px;
+}
+
+.search-suggestion-item:last-child {
+    border-bottom: none;
+}
+
+.search-suggestion-item:hover {
+    background: var(--red);
+    color: var(--peach);
+}
+
+.search-suggestion-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.search-suggestion-meta {
+    font-size: 12px;
+    white-space: nowrap;
+    opacity: 0.85;
+}
+
+.search-suggestion-empty {
+    padding: 10px 12px;
+    color: var(--dark);
+    font-size: 14px;
+}

@@ -1,4 +1,8 @@
+import re
+
 from django.contrib.auth.models import User
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
 from django.db import models
 from django.db.models import OuterRef, Subquery
 from django.db.models.functions import Coalesce
@@ -79,6 +83,21 @@ class QuestionManager(models.Manager):
         lookup = {'tags__name': tag} if isinstance(tag, str) else {'tags': tag}
         return self.with_user_vote(user).filter(**lookup).prefetch_related('tags').order_by('-created_at')
 
+    def search(self, query_text, user=None):
+        words = re.findall(r'\w+', query_text or '')
+        if not words:
+            return self.none()
+        ts_query_str = ' & '.join(f'{word}:*' for word in words)
+        vector = SearchVector('title', 'text', config='english')
+        search_query = SearchQuery(ts_query_str, config='english', search_type='raw')
+        return (
+            self.with_user_vote(user)
+            .annotate(search=vector, rank=SearchRank(vector, search_query))
+            .filter(search=search_query)
+            .prefetch_related('tags')
+            .order_by('-rank', '-created_at')
+        )
+
 
 class Question(BaseModel):
     title = models.CharField(
@@ -118,6 +137,9 @@ class Question(BaseModel):
         verbose_name = 'Вопрос'
         verbose_name_plural = 'Вопросы'
         ordering = ['-created_at']
+        indexes = [
+            GinIndex(SearchVector('title', 'text', config='english'), name='question_search_gin_idx'),
+        ]
 
     def __str__(self):
         return self.title

@@ -1,10 +1,24 @@
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
+
+import jwt
+from django.conf import settings
 from django.contrib.auth.models import User
+from django.core import mail
 from django.db import IntegrityError
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from core.models import Profile
 from questions.models import Answer, AnswerLike, Question, QuestionLike, Tag
+from questions.services import compute_best_members, compute_popular_tags, generate_centrifugo_token
+from questions.tasks import (
+    publish_new_answer_to_centrifugo,
+    send_new_answer_email,
+    update_best_members_cache,
+    update_popular_tags_cache,
+)
 
 
 class ModelAndManagerTests(TestCase):
@@ -332,3 +346,149 @@ class AjaxInteractionTests(TestCase):
         response2 = self.client.post(reverse('mark_correct'), {'answer_id': self.answer.id})
         self.assertEqual(response2.status_code, 200)
         self.assertFalse(response2.json()['is_correct'])
+
+
+class FullTextSearchTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.user = User.objects.create_user('searcher', 'search@example.com', 'password123')
+        self.q_django = Question.objects.create(
+            title='How to configure Django with Celery?',
+            text='Need help setting up Redis broker for Celery workers.',
+            author=self.user,
+            rating=15,
+        )
+        self.q_other = Question.objects.create(
+            title='PostgreSQL vacuum tuning',
+            text='Best practices for autovacuum performance.',
+            author=self.user,
+            rating=5,
+        )
+
+    def test_search_queryset_prefix_and_rank(self):
+        results = list(Question.objects.search('djang'))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].id, self.q_django.id)
+
+        body_results = list(Question.objects.search('broker'))
+        self.assertEqual(len(body_results), 1)
+        self.assertEqual(body_results[0].id, self.q_django.id)
+
+    def test_search_suggestions_api(self):
+        short_resp = self.client.get(reverse('search_suggestions'), {'q': 'd'})
+        self.assertEqual(short_resp.status_code, 200)
+        self.assertEqual(short_resp.json()['results'], [])
+
+        resp = self.client.get(reverse('search_suggestions'), {'q': 'celer'})
+        self.assertEqual(resp.status_code, 200)
+        results = resp.json()['results']
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]['id'], self.q_django.id)
+        self.assertEqual(results[0]['url'], self.q_django.get_absolute_url())
+
+    def test_index_search_filter(self):
+        resp = self.client.get(reverse('index'), {'q': 'autovacuum'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, self.q_other.title)
+        self.assertNotContains(resp, self.q_django.title)
+
+
+class CacheAndTasksTests(TestCase):
+    def setUp(self):
+        self.u1 = User.objects.create_user('top_user', 'top@example.com', 'pass12345')
+        self.u2 = User.objects.create_user('old_user', 'old@example.com', 'pass12345')
+        self.tag_recent = Tag.objects.create(name='recent_tag')
+        self.tag_old = Tag.objects.create(name='old_tag')
+
+        self.q_recent = Question.objects.create(
+            title='Recent Q',
+            text='Text',
+            author=self.u1,
+            rating=25,
+        )
+        self.q_recent.tags.add(self.tag_recent)
+
+        self.q_old = Question.objects.create(
+            title='Old Q',
+            text='Text',
+            author=self.u2,
+            rating=100,
+        )
+        self.q_old.tags.add(self.tag_old)
+        Question.objects.filter(pk=self.q_old.pk).update(
+            created_at=timezone.now() - timedelta(days=120)
+        )
+
+    def test_compute_popular_tags_last_3_months(self):
+        tags = compute_popular_tags()
+        names = [t['name'] for t in tags]
+        self.assertIn('recent_tag', names)
+        self.assertNotIn('old_tag', names)
+
+    def test_compute_best_members_last_week(self):
+        members = compute_best_members()
+        names = [m['display_name'] for m in members]
+        self.assertEqual(names[0], 'top_user')
+        self.assertNotIn('old_user', names)
+
+    @override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
+    def test_celery_cache_tasks(self):
+        self.assertEqual(update_popular_tags_cache(), 1)
+        self.assertEqual(update_best_members_cache(), 1)
+
+
+class CentrifugoAndEmailTasksTests(TestCase):
+    def setUp(self):
+        self.author = User.objects.create_user('q_author', 'q_author@example.com', 'password123')
+        self.answerer = User.objects.create_user('q_answerer', 'ans@example.com', 'password123')
+        self.question = Question.objects.create(
+            title='Realtime Question',
+            text='How does Centrifugo work?',
+            author=self.author,
+        )
+        self.answer = Answer.objects.create(
+            question=self.question,
+            author=self.answerer,
+            text='Using WebSockets and Redis!',
+        )
+
+    def test_generate_centrifugo_token(self):
+        token = generate_centrifugo_token(self.author)
+        decoded = jwt.decode(token, settings.CENTRIFUGO_TOKEN_HMAC_SECRET, algorithms=['HS256'])
+        self.assertEqual(decoded['sub'], str(self.author.id))
+        self.assertIn('exp', decoded)
+
+    @patch('questions.tasks.requests.post')
+    def test_publish_new_answer_to_centrifugo(self, mock_post):
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {'result': {}}
+        mock_post.return_value = mock_resp
+
+        res = publish_new_answer_to_centrifugo(self.question.id, {'id': self.answer.id, 'text': 'Hi'})
+        self.assertEqual(res, {'result': {}})
+        mock_post.assert_called_once()
+        _, kwargs = mock_post.call_args
+        self.assertEqual(kwargs['json']['params']['channel'], f'question:{self.question.id}')
+        self.assertEqual(kwargs['headers']['X-API-Key'], settings.CENTRIFUGO_API_KEY)
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_send_new_answer_email(self):
+        sent = send_new_answer_email(self.question.id, self.answer.id)
+        self.assertTrue(sent)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['q_author@example.com'])
+        self.assertIn(self.question.title, mail.outbox[0].subject)
+        self.assertIn(self.answer.text, mail.outbox[0].body)
+
+    @patch('questions.views.send_new_answer_email.delay')
+    @patch('questions.views.publish_new_answer_to_centrifugo.delay')
+    def test_answer_post_dispatches_celery_tasks(self, mock_centrifugo_delay, mock_email_delay):
+        client = Client()
+        client.force_login(self.answerer)
+        response = client.post(
+            reverse('question', kwargs={'question_id': self.question.id}),
+            {'text': 'Async task answer'},
+        )
+        self.assertEqual(response.status_code, 302)
+        mock_centrifugo_delay.assert_called_once()
+        mock_email_delay.assert_called_once()
