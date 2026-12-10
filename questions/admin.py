@@ -7,7 +7,7 @@ from .models import Answer, AnswerLike, Question, QuestionLike, Tag
 class AnswerInline(admin.TabularInline):
     model = Answer
     extra = 0
-    fields = ('author', 'text', 'is_correct', 'rating', 'created_at')
+    fields = ('author', 'text', 'is_correct', 'is_active', 'rating', 'created_at')
     readonly_fields = ('created_at',)
     raw_id_fields = ('author',)
     show_change_link = True
@@ -29,8 +29,8 @@ class TagAdmin(admin.ModelAdmin):
 
 @admin.register(Question)
 class QuestionAdmin(admin.ModelAdmin):
-    list_display = ('id', 'title', 'author', 'rating', 'answers_count', 'created_at')
-    list_filter = ('created_at',)
+    list_display = ('id', 'title', 'author', 'rating', 'answers_count', 'is_active', 'created_at')
+    list_filter = ('is_active', 'created_at')
     search_fields = ('title', 'text', 'author__username')
     raw_id_fields = ('author',)
     filter_horizontal = ('tags',)
@@ -41,8 +41,8 @@ class QuestionAdmin(admin.ModelAdmin):
 
 @admin.register(Answer)
 class AnswerAdmin(admin.ModelAdmin):
-    list_display = ('id', 'question', 'author', 'is_correct', 'rating', 'created_at')
-    list_filter = ('is_correct', 'created_at')
+    list_display = ('id', 'question', 'author', 'is_correct', 'is_active', 'rating', 'created_at')
+    list_filter = ('is_correct', 'is_active', 'created_at')
     search_fields = ('text', 'author__username', 'question__title')
     raw_id_fields = ('question', 'author')
     list_select_related = ('question', 'author', 'author__profile')
