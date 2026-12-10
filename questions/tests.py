@@ -111,13 +111,48 @@ class ViewTests(TestCase):
         self.assertContains(response, 'Test Question')
 
     def test_tag_view_success(self):
-        response = self.client.get(reverse('tag', kwargs={'tag_name': 'web'}))
+        response = self.client.get(reverse('tag', kwargs={'tag_id': self.tag.id}))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Test Question')
+
+    def test_tag_view_with_slash_name(self):
+        cpp_tag = Tag.objects.create(name='C/C++')
+        self.question.tags.add(cpp_tag)
+        response = self.client.get(cpp_tag.get_absolute_url())
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Test Question')
 
     def test_tag_view_404(self):
-        response = self.client.get(reverse('tag', kwargs={'tag_name': 'nonexistent_tag_xyz'}))
+        response = self.client.get(reverse('tag', kwargs={'tag_id': 999999}))
         self.assertEqual(response.status_code, 404)
+
+    def test_inactive_question_and_answer_hidden(self):
+        inactive_q = Question.objects.create(
+            title='Hidden Question',
+            text='Hidden text',
+            author=self.user,
+            is_active=False,
+        )
+        inactive_a = Answer.objects.create(
+            question=self.question,
+            author=self.user,
+            text='Hidden answer',
+            is_active=False,
+        )
+        self.assertNotContains(self.client.get(reverse('index')), inactive_q.title)
+        self.assertEqual(
+            self.client.get(reverse('question', kwargs={'question_id': inactive_q.id})).status_code,
+            404,
+        )
+        q_resp = self.client.get(reverse('question', kwargs={'question_id': self.question.id}))
+        self.assertNotContains(q_resp, inactive_a.text)
+
+    def test_like_zero_value_and_build_version(self):
+        like = QuestionLike.objects.create(user=self.user, question=self.question, value=0)
+        self.assertEqual(like.value, 0)
+        from django.conf import settings
+        response = self.client.get(reverse('index'))
+        self.assertContains(response, f'?v={settings.BUILD_VERSION}')
 
     def test_question_view_success(self):
         response = self.client.get(reverse('question', kwargs={'question_id': self.question.id}))

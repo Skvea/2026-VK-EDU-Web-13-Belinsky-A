@@ -6,6 +6,9 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+BUILD_FILE = BASE_DIR / 'BUILD'
+BUILD_VERSION = BUILD_FILE.read_text(encoding='utf-8').strip() if BUILD_FILE.exists() else '1'
+
 if (BASE_DIR / '.env.local').exists():
     load_dotenv(BASE_DIR / '.env.local')
 elif (BASE_DIR / '.env').exists():
@@ -57,6 +60,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'core.context_processors.sidebar',
+                'core.context_processors.build_version',
             ],
         },
     },

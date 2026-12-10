@@ -1,4 +1,10 @@
+from django.conf import settings
+
 from questions.services import get_best_members, get_popular_tags
+
+
+def build_version(request):
+    return {'BUILD_VERSION': settings.BUILD_VERSION}
 
 
 def sidebar(request):

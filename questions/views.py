@@ -30,9 +30,9 @@ def hot(request):
 
 
 @ensure_csrf_cookie
-def tag(request, tag_name):
-    tag_obj = get_object_or_404(Tag, name=tag_name)
-    questions = Question.objects.by_tag(tag_name, request.user)
+def tag(request, tag_id):
+    tag_obj = get_object_or_404(Tag, pk=tag_id)
+    questions = Question.objects.by_tag(tag_obj, request.user)
     page = paginate(questions, request, per_page=10)
     return render(request, 'questions/tag.html', {
         'page': page,
@@ -97,7 +97,7 @@ def question(request, question_id):
     if request.method == 'POST':
         return AnswerCreateView.as_view()(request, question_id=question_id)
 
-    question_obj = get_object_or_404(Question.objects.with_user_vote(request.user), pk=question_id)
+    question_obj = get_object_or_404(Question.objects.with_user_vote(request.user), pk=question_id, is_active=True)
     answers = Answer.objects.for_question(question_obj.id, user=request.user)
     page = paginate(answers, request, per_page=5)
     return render(request, 'questions/question.html', {
