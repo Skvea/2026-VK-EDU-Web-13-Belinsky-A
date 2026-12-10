@@ -1,5 +1,11 @@
+from django.conf import settings
+
 from core.models import Profile
 from questions.models import Tag
+
+
+def build_version(request):
+    return {'BUILD_VERSION': settings.BUILD_VERSION}
 
 
 def sidebar(request):
